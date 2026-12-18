@@ -15,6 +15,7 @@ import {
   buildThreadMessageModal,
   buildWelcomeMessageModal,
 } from '../src/app-home/modals.js';
+import { buildNavigationBlocks, SUB_TABS, subNavigationActionId } from '../src/app-home/views.js';
 import { createStore } from '../src/database/store.js';
 
 let createdPaths = [];
@@ -139,6 +140,98 @@ describe('App Home handlers', () => {
     assert.equal(threadCall.thread_ts, undefined);
     assert.equal(threadCall.username, "Jacob's Orbit");
     assert.equal(store.getDraft().main_update_text, '');
+    store.close();
+  });
+
+  it('does not send a second Daily Update while the first is still sending', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'asteria-apphome-'));
+    const databasePath = path.join(tempDir, 'asteria.sqlite');
+    createdPaths.push(databasePath);
+
+    const store = await createStore(databasePath);
+    store.updateSettings({
+      personal_channel_owner_id: 'UOWNER',
+      personal_channel_id: 'C123',
+      daily_update_ping_user_group_id: 'S123',
+    });
+    store.saveDraft({ main_update_text: 'Today update', song_text: '', event_text: '' });
+
+    const client = createClient();
+    // Hold the channel post open so the first click is still in flight when
+    // the second one arrives, which is exactly the double-click case.
+    let releasePost;
+    const postGate = new Promise((resolve) => {
+      releasePost = resolve;
+    });
+    client.chat.postMessage = mock.fn(async () => {
+      await postGate;
+      return { ts: '111.222' };
+    });
+
+    const handlers = createHandlerTestHarness({ store });
+    const click = () =>
+      handlers['action:send_daily_update']({
+        ack: mock.fn(),
+        body: { user: { id: 'UOWNER' }, view: { state: { values: {} } } },
+        client,
+        logger: { error: mock.fn() },
+      });
+
+    const firstClick = click();
+    await click();
+    releasePost();
+    await firstClick;
+
+    assert.equal(client.chat.postMessage.mock.callCount(), 1, 'only one Daily Update was posted');
+    const published = client.views.publish.mock.calls.map((call) => JSON.stringify(call.arguments[0].view.blocks));
+    assert(
+      published.some((blocks) => blocks.includes('still sending')),
+      'the second click is told the send is already running',
+    );
+
+    // The guard clears when the send finishes, so a later click works again.
+    store.saveDraft({ main_update_text: 'Second update', song_text: '', event_text: '' });
+    await click();
+    assert.equal(client.chat.postMessage.mock.callCount(), 2, 'a fresh click sends again afterwards');
+    store.close();
+  });
+
+  it('registers a handler for every navigation button in both menus', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'asteria-apphome-'));
+    const databasePath = path.join(tempDir, 'asteria.sqlite');
+    createdPaths.push(databasePath);
+
+    const store = await createStore(databasePath);
+    const handlers = createHandlerTestHarness({ store });
+
+    // Every sub tab, straight from the source the buttons are built from.
+    for (const entries of Object.values(SUB_TABS)) {
+      for (const entry of entries) {
+        const actionId = subNavigationActionId(entry.id);
+        assert.equal(typeof handlers[`action:${actionId}`], 'function', `${entry.id} tab has no handler`);
+      }
+    }
+
+    // And every button the nav actually renders resolves to a handler.
+    for (const isAppOwner of [true, false]) {
+      for (const category of Object.keys(SUB_TABS)) {
+        const nav = buildNavigationBlocks({
+          category,
+          sub: SUB_TABS[category][0].id,
+          isAppOwner,
+          isChannelOwner: !isAppOwner,
+        });
+        for (const block of nav) {
+          for (const button of block.elements || []) {
+            assert.equal(
+              typeof handlers[`action:${button.action_id}`],
+              'function',
+              `${button.action_id} button has no handler`,
+            );
+          }
+        }
+      }
+    }
     store.close();
   });
 

@@ -26,7 +26,7 @@ import {
   buildWelcomeMessageModal,
 } from './modals.js';
 import { createChannelPermissions, parseOwnerIdList } from './permissions.js';
-import { buildHomeView } from './views.js';
+import { buildHomeView, SUB_TABS, subNavigationActionId } from './views.js';
 
 function getInputValue(viewState, blockId, actionId) {
   return viewState?.[blockId]?.[actionId]?.value ?? '';
@@ -581,7 +581,38 @@ export function createHomeHandlers({
     await publishTab(client, body.user.id, 'channels', 'settings', ':white_check_mark: Personal channel saved.');
   }
 
-  async function handleSendDailyUpdate({ ack, body, client, logger }) {
+  /**
+   * One send at a time per person. The button stays live for the seconds the
+   * AI question and the step count take, so a second click used to run the
+   * whole send again and post a second Daily Update into the channel.
+   */
+  const dailyUpdatesInFlight = new Set();
+
+  async function handleSendDailyUpdate(payload) {
+    const senderId = payload?.body?.user?.id || '';
+    if (dailyUpdatesInFlight.has(senderId)) {
+      await payload.ack();
+      if (senderId) {
+        await publishTab(
+          payload.client,
+          senderId,
+          'channels',
+          'daily-update',
+          ':hourglass_flowing_sand: Your Daily Update is still sending. One moment.',
+        );
+      }
+      return;
+    }
+
+    dailyUpdatesInFlight.add(senderId);
+    try {
+      await sendDailyUpdateOnce(payload);
+    } finally {
+      dailyUpdatesInFlight.delete(senderId);
+    }
+  }
+
+  async function sendDailyUpdateOnce({ ack, body, client, logger }) {
     await ack();
     const initialSettings = store.getSettings();
 
@@ -1409,25 +1440,16 @@ export function createHomeHandlers({
 
   app.action('navigate_category_channels', (payload) => handleNavigation('channels', 'daily-update', payload));
   app.action('navigate_category_huddles', (payload) => handleNavigation('huddles', 'huddle-channels', payload));
-  for (const sub of [
-    'daily-update',
-    'daily-question',
-    'welcomer',
-    'home-assistant',
-    'sync',
-    'passthrough',
-    'settings',
-    'delete',
-    'huddle_channels',
-    'huddles',
-    'leaderboard',
-    'logs',
-  ]) {
-    app.action(`navigate_sub_${sub}`, (payload) => {
-      const value = payload?.body?.actions?.[0]?.value || '';
-      const [category, target] = value.includes('/') ? value.split('/') : ['huddles', sub.replace(/_/g, '-')];
-      return handleNavigation(category, target, payload);
-    });
+  // Register straight from SUB_TABS with the same action id builder the nav
+  // buttons use, so a new tab can never ship without a handler again.
+  for (const entries of Object.values(SUB_TABS)) {
+    for (const entry of entries) {
+      app.action(subNavigationActionId(entry.id), (payload) => {
+        const value = payload?.body?.actions?.[0]?.value || '';
+        const [category, target] = value.includes('/') ? value.split('/') : ['huddles', entry.id];
+        return handleNavigation(category, target, payload);
+      });
+    }
   }
 
   app.action(HUDDLE_CHANNEL_ACTION_PATTERN, (payload) =>
