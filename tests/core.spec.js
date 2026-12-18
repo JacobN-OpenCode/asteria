@@ -28,6 +28,36 @@ describe('Asteria core helpers', () => {
     assert(!message.includes('Event of the Day:'));
   });
 
+  it('keeps sub-list indentation in the posted Daily Update body', () => {
+    const body = JSON.stringify([
+      {
+        type: 'rich_text_list',
+        style: 'bullet',
+        indent: 0,
+        elements: [{ type: 'rich_text_section', elements: [{ type: 'text', text: 'Shipped the parser' }] }],
+      },
+      {
+        type: 'rich_text_list',
+        style: 'bullet',
+        indent: 1,
+        elements: [{ type: 'rich_text_section', elements: [{ type: 'text', text: 'Nested tests' }] }],
+      },
+    ]);
+
+    const message = formatDailyUpdateMessage({
+      userGroupId: '',
+      mainUpdateText: body,
+      songText: '',
+      eventText: '',
+      questionText: '',
+      stepsText: '',
+      includeQuestion: false,
+    });
+
+    assert(message.includes('• Shipped the parser\n\u00A0\u00A0◦ Nested tests'));
+    assert(!message.includes('\n\n\u00A0\u00A0◦'), 'sub-bullets stay attached to their parent list');
+  });
+
   it('formats the Daily Question and user group mention syntax', () => {
     assert.equal(formatUserGroupMention('S123ABC'), '<!subteam^S123ABC>');
     assert.equal(
