@@ -16,7 +16,7 @@ const CATEGORY_TABS = [
   { id: HUDDLES_CATEGORY, label: 'Orbit Huddles' },
 ];
 
-const SUB_TABS = {
+export const SUB_TABS = {
   [CHANNELS_CATEGORY]: [
     { id: 'daily-update', label: 'Daily Update' },
     { id: 'daily-question', label: 'Daily Question' },
@@ -33,6 +33,16 @@ const SUB_TABS = {
     { id: 'logs', label: 'Logs', appOwnerOnly: true },
   ],
 };
+
+/**
+ * The action id a sub-tab button carries. Slack action ids cannot contain
+ * hyphens, so the hyphenated sub ids are underscored here, and the handlers
+ * register through this same function: when the two drifted apart the Daily
+ * Update, Daily Question and Home Assistant tabs silently did nothing.
+ */
+export function subNavigationActionId(subId) {
+  return `navigate_sub_${subId.replace(/-/g, '_')}`;
+}
 
 export function defaultCategoryFor(isAppOwner) {
   return isAppOwner ? CHANNELS_CATEGORY : HUDDLES_CATEGORY;
@@ -81,7 +91,7 @@ export function buildNavigationBlocks({ category, sub, isAppOwner, isChannelOwne
       buildActionRow(
         subs.map((entry) => ({
           type: 'button',
-          action_id: `navigate_sub_${entry.id.replace(/-/g, '_')}`,
+          action_id: subNavigationActionId(entry.id),
           text: { type: 'plain_text', text: entry.label },
           value: `${activeCategory}/${entry.id}`,
           ...(entry.id === sub ? { style: 'primary' } : {}),
