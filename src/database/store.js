@@ -343,6 +343,20 @@ export async function createStore(databasePath, options = {}) {
 
     CREATE INDEX IF NOT EXISTS idx_opencode_spend_day ON opencode_spend_events(day);
 
+    -- Who wants to be pinged when a huddle starts in a channel, how they want
+    -- to be told (thread mention, DM, or both) and any custom message.
+    CREATE TABLE IF NOT EXISTS huddle_subscriptions (
+      user_id TEXT NOT NULL,
+      channel_id TEXT NOT NULL,
+      mode TEXT NOT NULL DEFAULT 'thread',
+      message TEXT NOT NULL DEFAULT '',
+      enabled INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (user_id, channel_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_huddle_subscriptions_channel ON huddle_subscriptions(channel_id);
+
     CREATE TABLE IF NOT EXISTS daily_update_drafts (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       main_update_text TEXT NOT NULL DEFAULT '',
@@ -1126,6 +1140,85 @@ export async function createStore(databasePath, options = {}) {
       return this.getOwnerStatusState(id);
     },
 
+    upsertHuddleSubscription({ userId, channelId, mode = 'thread', message = '', enabled = true } = {}) {
+      const uid = String(userId || '');
+      const cid = String(channelId || '');
+      if (!uid || !cid) {
+        return null;
+      }
+      const allowedModes = new Set(['thread', 'dm', 'both']);
+      const cleanMode = allowedModes.has(String(mode)) ? String(mode) : 'thread';
+      const cleanMessage = String(message ?? '')
+        .trim()
+        .slice(0, 200);
+      bindAndRun(
+        database,
+        `
+        INSERT INTO huddle_subscriptions (user_id, channel_id, mode, message, enabled, updated_at)
+        VALUES ($user_id, $channel_id, $mode, $message, $enabled, CURRENT_TIMESTAMP)
+        ON CONFLICT(user_id, channel_id) DO UPDATE SET
+          mode = excluded.mode,
+          message = excluded.message,
+          enabled = excluded.enabled,
+          updated_at = CURRENT_TIMESTAMP
+      `,
+        {
+          $user_id: uid,
+          $channel_id: cid,
+          $mode: cleanMode,
+          $message: cleanMessage,
+          $enabled: enabled ? 1 : 0,
+        },
+      );
+      persist();
+      return { userId: uid, channelId: cid, mode: cleanMode, message: cleanMessage, enabled: Boolean(enabled) };
+    },
+
+    deleteHuddleSubscription(userId, channelId) {
+      const uid = String(userId || '');
+      const cid = String(channelId || '');
+      if (!uid || !cid) {
+        return false;
+      }
+      bindAndRun(database, 'DELETE FROM huddle_subscriptions WHERE user_id = $user_id AND channel_id = $channel_id', {
+        $user_id: uid,
+        $channel_id: cid,
+      });
+      const changed = Number(bindAndFetchOne(database, 'SELECT changes() AS changes')?.changes) || 0;
+      persist();
+      return changed > 0;
+    },
+
+    listHuddleSubscriptionsForUser(userId) {
+      return bindAndFetchAll(
+        database,
+        'SELECT user_id, channel_id, mode, message, enabled, updated_at FROM huddle_subscriptions WHERE user_id = $user_id ORDER BY channel_id ASC',
+        { $user_id: String(userId || '') },
+      ).map((row) => ({
+        userId: row.user_id,
+        channelId: row.channel_id,
+        mode: row.mode || 'thread',
+        message: row.message || '',
+        enabled: Number(row.enabled) !== 0,
+        updatedAt: row.updated_at || '',
+      }));
+    },
+
+    listHuddleSubscriptionsForChannel(channelId) {
+      return bindAndFetchAll(
+        database,
+        'SELECT user_id, channel_id, mode, message, enabled, updated_at FROM huddle_subscriptions WHERE channel_id = $channel_id AND enabled = 1 ORDER BY user_id ASC',
+        { $channel_id: String(channelId || '') },
+      ).map((row) => ({
+        userId: row.user_id,
+        channelId: row.channel_id,
+        mode: row.mode || 'thread',
+        message: row.message || '',
+        enabled: Number(row.enabled) !== 0,
+        updatedAt: row.updated_at || '',
+      }));
+    },
+
     getOpencodeDay(day) {
       const row = bindAndFetchOne(
         database,
@@ -1209,9 +1302,7 @@ export async function createStore(databasePath, options = {}) {
             $occurred_at: occurredAt,
           },
         );
-        const id = Number(
-          bindAndFetchOne(database, 'SELECT last_insert_rowid() AS id')?.id,
-        );
+        const id = Number(bindAndFetchOne(database, 'SELECT last_insert_rowid() AS id')?.id);
         event = { id, day: dayKey, amountUsd: delta, dayTotalUsd: cost, model, occurredAt };
       }
       persist();
@@ -3023,7 +3114,13 @@ export async function createStore(databasePath, options = {}) {
       for (const userId of ids) {
         // Somebody with no huddles at all still has a context: their first one
         // is this one, and that is exactly what the "new face" target wants.
-        out[userId] = { huddles24h: 1, channels24h: channelId ? 1 : 0, huddles7d: 1, daysSinceLast: 0, firstEver: true };
+        out[userId] = {
+          huddles24h: 1,
+          channels24h: channelId ? 1 : 0,
+          huddles7d: 1,
+          daysSinceLast: 0,
+          firstEver: true,
+        };
       }
       if (!ids.length) {
         return out;

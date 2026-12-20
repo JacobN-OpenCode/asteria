@@ -161,6 +161,9 @@ export async function ensureDirectMessageChannel(client, userId) {
  * - `reply`: the person already started the conversation or clicked the button
  *   that asked for this (sign-in code, "why are you quiet?", "yes, review my
  *   huddle"). Never used for anything the bot decides on its own.
+ * - `huddle_subscription`: the person explicitly opted in, in App Home, to be
+ *   DMed when a huddle starts in a channel they chose. It is the message they
+ *   asked for, so it may arrive without the person speaking first.
  *
  * Anything that would DM somebody unprompted must not call this at all.
  */

@@ -118,7 +118,13 @@ describe('Asteria core helpers', () => {
     assert.equal(view.type, 'home');
     assert.equal(view.callback_id, 'asteria_home_leaderboard');
     assert(view.blocks.some((block) => block.type === 'section' && block.text?.text.includes('<@UFRED> · *42 pts*')));
-    assert(!view.blocks.some((block) => String(block.block_id || '').startsWith('navigation')));
+    const navLabels = view.blocks
+      .flatMap((block) => block.elements || [])
+      .filter((element) => element.action_id)
+      .map((element) => element.text?.text);
+    assert(navLabels.includes('Leaderboard'), 'non-owners get the leaderboard tab');
+    assert(navLabels.includes('Notifications'), 'and their own notifications tab');
+    assert(!navLabels.includes('Channels'), 'but no manager tabs');
   });
 
   it('parses Slack message permalinks into channel and ts', () => {
