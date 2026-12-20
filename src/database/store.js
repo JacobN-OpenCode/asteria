@@ -309,6 +309,16 @@ export async function createStore(databasePath, options = {}) {
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
+    -- Last Slack status we saw for the owner, so the scheduler can tell when
+    -- they update it and post a notification once for each change.
+    CREATE TABLE IF NOT EXISTS owner_status_state (
+      owner_id TEXT PRIMARY KEY,
+      status_text TEXT NOT NULL DEFAULT '',
+      status_emoji TEXT NOT NULL DEFAULT '',
+      status_expiration INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
     CREATE TABLE IF NOT EXISTS daily_update_drafts (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       main_update_text TEXT NOT NULL DEFAULT '',
@@ -1045,6 +1055,51 @@ export async function createStore(databasePath, options = {}) {
       });
       updateSettingsRow(mergedSettings);
       return this.getSettings();
+    },
+
+    getOwnerStatusState(ownerId) {
+      const row = bindAndFetchOne(
+        database,
+        'SELECT owner_id, status_text, status_emoji, status_expiration, updated_at FROM owner_status_state WHERE owner_id = $owner_id',
+        { $owner_id: String(ownerId || '') },
+      );
+      if (!row) {
+        return null;
+      }
+      return {
+        owner_id: row.owner_id,
+        status_text: row.status_text || '',
+        status_emoji: row.status_emoji || '',
+        status_expiration: Number(row.status_expiration) || 0,
+        updated_at: row.updated_at || '',
+      };
+    },
+
+    saveOwnerStatusState({ ownerId, statusText = '', statusEmoji = '', statusExpiration = 0 } = {}) {
+      const id = String(ownerId || '');
+      if (!id) {
+        return null;
+      }
+      bindAndRun(
+        database,
+        `
+        INSERT INTO owner_status_state (owner_id, status_text, status_emoji, status_expiration, updated_at)
+        VALUES ($owner_id, $status_text, $status_emoji, $status_expiration, CURRENT_TIMESTAMP)
+        ON CONFLICT(owner_id) DO UPDATE SET
+          status_text = excluded.status_text,
+          status_emoji = excluded.status_emoji,
+          status_expiration = excluded.status_expiration,
+          updated_at = CURRENT_TIMESTAMP
+      `,
+        {
+          $owner_id: id,
+          $status_text: String(statusText ?? ''),
+          $status_emoji: String(statusEmoji ?? ''),
+          $status_expiration: Number(statusExpiration) || 0,
+        },
+      );
+      persist();
+      return this.getOwnerStatusState(id);
     },
 
     getDraft() {
