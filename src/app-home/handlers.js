@@ -696,10 +696,15 @@ export function createHomeHandlers({
 
       const stepsResult = await homeAssistantService.fetchSteps();
       const stepsText = stepsResult?.steps != null ? `Today's Steps: ${stepsResult.steps}` : '';
+      const opencodeDay = store.getOpencodeDay?.(todayKey);
+      const opencodeSpend = Number(opencodeDay?.costUsd) || 0;
+      const opencodeText =
+        opencodeSpend > 0 ? `Today's OpenCode spend: $${opencodeSpend.toFixed(2)}` : '';
 
       const sendResult = await sendDailyUpdate(client, settings, draft, questionText, {
         sentByUserId: body.user.id,
         stepsText,
+        opencodeText,
       });
 
       store.recordDailyUpdateSend({

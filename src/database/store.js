@@ -319,6 +319,30 @@ export async function createStore(databasePath, options = {}) {
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
+    -- OpenCode spend reported from the OpenCode plugin. One row per local day
+    -- holds the latest total; each positive change is also kept as an event so
+    -- the dashboard can show when money was spent.
+    CREATE TABLE IF NOT EXISTS opencode_usage_days (
+      day TEXT PRIMARY KEY,
+      cost_usd REAL NOT NULL DEFAULT 0,
+      tokens TEXT NOT NULL DEFAULT '{}',
+      sessions INTEGER NOT NULL DEFAULT 0,
+      models TEXT NOT NULL DEFAULT '[]',
+      reported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS opencode_spend_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      day TEXT NOT NULL,
+      amount_usd REAL NOT NULL DEFAULT 0,
+      day_total_usd REAL NOT NULL DEFAULT 0,
+      model TEXT NOT NULL DEFAULT '',
+      title TEXT NOT NULL DEFAULT '',
+      occurred_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_opencode_spend_day ON opencode_spend_events(day);
+
     CREATE TABLE IF NOT EXISTS daily_update_drafts (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       main_update_text TEXT NOT NULL DEFAULT '',
@@ -1100,6 +1124,147 @@ export async function createStore(databasePath, options = {}) {
       );
       persist();
       return this.getOwnerStatusState(id);
+    },
+
+    getOpencodeDay(day) {
+      const row = bindAndFetchOne(
+        database,
+        'SELECT day, cost_usd, tokens, sessions, models, reported_at FROM opencode_usage_days WHERE day = $day',
+        { $day: String(day || '') },
+      );
+      if (!row) {
+        return null;
+      }
+      const parse = (value, fallback) => {
+        try {
+          const parsed = JSON.parse(value || '');
+          return parsed ?? fallback;
+        } catch {
+          return fallback;
+        }
+      };
+      return {
+        day: row.day,
+        costUsd: Number(row.cost_usd) || 0,
+        tokens: parse(row.tokens, {}),
+        sessions: Number(row.sessions) || 0,
+        models: parse(row.models, []),
+        reportedAt: row.reported_at || '',
+      };
+    },
+
+    /**
+     * Record the latest total OpenCode spend for a day. The total is a snapshot
+     * (idempotent); when it is higher than the last one we also keep the
+     * difference as a spend event, so re-reporting the same total adds nothing.
+     */
+    recordOpencodeUsage({ day, costUsd = 0, tokens = null, sessions = 0, models = [], atIso = '' } = {}) {
+      const dayKey = String(day || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) {
+        return null;
+      }
+      const cost = Math.max(0, Number(costUsd) || 0);
+      const previous = this.getOpencodeDay(dayKey);
+      const previousCost = previous?.costUsd || 0;
+      const delta = Math.round((cost - previousCost) * 1_000_000) / 1_000_000;
+      bindAndRun(
+        database,
+        `
+        INSERT INTO opencode_usage_days (day, cost_usd, tokens, sessions, models, reported_at)
+        VALUES ($day, $cost_usd, $tokens, $sessions, $models, CURRENT_TIMESTAMP)
+        ON CONFLICT(day) DO UPDATE SET
+          cost_usd = excluded.cost_usd,
+          tokens = excluded.tokens,
+          sessions = excluded.sessions,
+          models = excluded.models,
+          reported_at = CURRENT_TIMESTAMP
+      `,
+        {
+          $day: dayKey,
+          $cost_usd: cost,
+          $tokens: JSON.stringify(tokens || {}),
+          $sessions: Math.max(0, Number(sessions) || 0),
+          $models: JSON.stringify(Array.isArray(models) ? models.slice(0, 20) : []),
+        },
+      );
+      let event = null;
+      if (delta > 0.0000005) {
+        const model =
+          Array.isArray(models) && models.length
+            ? String(models[0]?.model?.id || models[0]?.model || models[0]?.id || models[0]?.providerID || '')
+            : '';
+        const occurredAt = atIso || new Date().toISOString();
+        bindAndRun(
+          database,
+          `
+          INSERT INTO opencode_spend_events (day, amount_usd, day_total_usd, model, title, occurred_at)
+          VALUES ($day, $amount_usd, $day_total_usd, $model, $title, $occurred_at)
+        `,
+          {
+            $day: dayKey,
+            $amount_usd: delta,
+            $day_total_usd: cost,
+            $model: model,
+            $title: '',
+            $occurred_at: occurredAt,
+          },
+        );
+        const id = Number(
+          bindAndFetchOne(database, 'SELECT last_insert_rowid() AS id')?.id,
+        );
+        event = { id, day: dayKey, amountUsd: delta, dayTotalUsd: cost, model, occurredAt };
+      }
+      persist();
+      return {
+        day: dayKey,
+        costUsd: cost,
+        previousCostUsd: previousCost,
+        delta: delta > 0 ? delta : 0,
+        event,
+      };
+    },
+
+    listOpencodeDays(limit = 30) {
+      const max = Math.min(Math.max(Number.parseInt(limit, 10) || 30, 1), 180);
+      return bindAndFetchAll(
+        database,
+        'SELECT day, cost_usd, tokens, sessions, models, reported_at FROM opencode_usage_days ORDER BY day DESC LIMIT $limit',
+        { $limit: max },
+      ).map((row) => {
+        const parse = (value, fallback) => {
+          try {
+            const parsed = JSON.parse(value || '');
+            return parsed ?? fallback;
+          } catch {
+            return fallback;
+          }
+        };
+        return {
+          day: row.day,
+          costUsd: Number(row.cost_usd) || 0,
+          tokens: parse(row.tokens, {}),
+          sessions: Number(row.sessions) || 0,
+          models: parse(row.models, []),
+          reportedAt: row.reported_at || '',
+        };
+      });
+    },
+
+    listOpencodeSpendEvents(limit = 50) {
+      const max = Math.min(Math.max(Number.parseInt(limit, 10) || 50, 1), 200);
+      return bindAndFetchAll(
+        database,
+        'SELECT id, day, amount_usd, day_total_usd, model, title, occurred_at FROM opencode_spend_events ORDER BY id DESC LIMIT $limit',
+        { $limit: max },
+      ).map((row) => ({
+        id: Number(row.id),
+        day: row.day,
+        amountUsd: Number(row.amount_usd) || 0,
+        dayTotalUsd: Number(row.day_total_usd) || 0,
+        model: row.model || '',
+        title: row.title || '',
+        occurredAt: row.occurred_at || '',
+      }));
     },
 
     getDraft() {

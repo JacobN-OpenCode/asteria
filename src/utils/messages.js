@@ -21,6 +21,7 @@ export function formatDailyUpdateMessage({
   eventText,
   questionText,
   stepsText,
+  opencodeText = '',
   includeQuestion = false,
 }) {
   const messageSections = [];
@@ -56,6 +57,11 @@ export function formatDailyUpdateMessage({
 
   if (stepsLine) {
     footerLines.push(stepsLine);
+  }
+
+  const opencodeLine = trimOrEmpty(opencodeText);
+  if (opencodeLine) {
+    footerLines.push(opencodeLine);
   }
 
   if (footerLines.length > 0) {

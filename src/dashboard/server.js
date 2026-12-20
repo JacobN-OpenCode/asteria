@@ -1,8 +1,10 @@
 import fs from 'node:fs';
+import { timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DateTime } from 'luxon';
+import { getLocalDateKey } from '../utils/time.js';
 import { describeHuddleChannels } from '../huddles/channels.js';
 import { awardItems, POINT_RULES } from '../huddles/points.js';
 import { createPermissions, isSlackUserId, parseOwnerIds } from '../permissions.js';
@@ -36,6 +38,7 @@ const PAGES = {
   '/admin': 'admin',
   '/users': 'users',
   '/messages': 'messages',
+  '/opencode': 'opencode',
 };
 // Long enough to stop a channel being a nuisance for a while without needing a
 // separate unpause control.
@@ -875,6 +878,49 @@ export function createDashboardServer({
 
     const auth_ = readSession(req);
 
+    // OpenCode reports its daily spend here from the OpenCode plugin. The token
+    // is generated for the server and pasted into the plugin, so this route
+    // does not use a user session. Snapshots are idempotent.
+    if (route === '/api/opencode/usage' && method === 'POST') {
+      const expected = String(process.env.OPENCODE_USAGE_TOKEN || '');
+      const header = String(req.headers.authorization || '');
+      const supplied = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+      const matches =
+        expected.length > 0 &&
+        supplied.length === expected.length &&
+        timingSafeEqual(Buffer.from(expected), Buffer.from(supplied));
+      if (!matches) {
+        sendJson(res, 401, { error: 'Bad OpenCode usage token' });
+        return;
+      }
+      const body = await readJsonBody(req, 32768);
+      const requestedDay = String(body?.day || '');
+      const settings = store.getSettings();
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(requestedDay)
+        ? requestedDay
+        : getLocalDateKey(new Date(), settings.timezone || 'UTC');
+      const cost = Number(body?.cost);
+      if (!Number.isFinite(cost) || cost < 0 || cost > 1_000_000) {
+        sendJson(res, 400, { error: 'cost must be a finite non-negative number' });
+        return;
+      }
+      const result = store.recordOpencodeUsage({
+        day,
+        costUsd: cost,
+        tokens: body?.tokens && typeof body.tokens === 'object' ? body.tokens : {},
+        sessions: Number(body?.sessions) || 0,
+        models: Array.isArray(body?.models) ? body.models : [],
+        atIso: typeof body?.at === 'string' && body.at ? body.at : '',
+      });
+      sendJson(res, 200, {
+        ok: true,
+        day: result.day,
+        total: result.costUsd,
+        delta: result.delta,
+      });
+      return;
+    }
+
     if (route === '/api/stats' && method === 'GET') {
       if (!auth_) {
         sendJson(res, 401, { error: 'Sign in with Slack to see the dashboard.' });
@@ -1454,7 +1500,8 @@ export function createDashboardServer({
         redirect(res, `/login?next=${encodeURIComponent(route)}`);
         return;
       }
-      const needsOwner = route === '/admin' || route === '/j-log' || route === '/users' || route === '/messages';
+      const needsOwner =
+        route === '/admin' || route === '/j-log' || route === '/users' || route === '/messages' || route === '/opencode';
       const needsManager = route === '/huddles' || route === '/channels' || route === '/recaps';
       const allowedOwnerPage = auth_.permissions.isOwner || auth_.permissions.fakeAdmin;
       if ((needsOwner && !allowedOwnerPage) || (needsManager && !auth_.permissions.isManager)) {
@@ -1486,6 +1533,33 @@ export function createDashboardServer({
           view: PAGES[route],
         }),
       );
+      return;
+    }
+
+    if (route === '/api/opencode' && method === 'GET') {
+      if (!isAdminViewer(auth_)) {
+        if (!auth_) {
+          sendJson(res, 401, { error: 'Sign in first' });
+          return;
+        }
+        return sike(res);
+      }
+      const timezone = store.getSettings().timezone || 'UTC';
+      const today = getLocalDateKey(new Date(), timezone);
+      const days = store.listOpencodeDays(180);
+      const events = store.listOpencodeSpendEvents(50);
+      const todayRow = days.find((entry) => entry.day === today) || null;
+      const last7Cost = days.slice(0, 7).reduce((sum, entry) => sum + entry.costUsd, 0);
+      const totalCost = days.reduce((sum, entry) => sum + entry.costUsd, 0);
+      sendJson(res, 200, {
+        today,
+        todayCost: todayRow?.costUsd || 0,
+        last7Cost,
+        totalCost,
+        days: days.slice(0, 30),
+        events,
+        configured: Boolean(process.env.OPENCODE_USAGE_TOKEN),
+      });
       return;
     }
 

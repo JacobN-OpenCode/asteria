@@ -28,6 +28,21 @@ describe('Asteria core helpers', () => {
     assert(!message.includes('Event of the Day:'));
   });
 
+  it('adds the OpenCode spend line to the Daily Update footer when provided', () => {
+    const message = formatDailyUpdateMessage({
+      userGroupId: '',
+      mainUpdateText: 'Ship it',
+      songText: '',
+      eventText: '',
+      questionText: '',
+      stepsText: "Today's Steps: 4000",
+      opencodeText: "Today's OpenCode spend: $0.75",
+      includeQuestion: false,
+    });
+    assert(message.includes("Today's Steps: 4000"));
+    assert(message.includes("Today's OpenCode spend: $0.75"));
+  });
+
   it('keeps sub-list indentation in the posted Daily Update body', () => {
     const body = JSON.stringify([
       {
