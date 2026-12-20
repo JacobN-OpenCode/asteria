@@ -1,14 +1,14 @@
-import fs from 'node:fs';
 import { timingSafeEqual } from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DateTime } from 'luxon';
-import { getLocalDateKey } from '../utils/time.js';
 import { describeHuddleChannels } from '../huddles/channels.js';
 import { awardItems, POINT_RULES } from '../huddles/points.js';
 import { createPermissions, isSlackUserId, parseOwnerIds } from '../permissions.js';
 import { buildStatusRss, readStatusEvents } from '../status/status-core.js';
+import { getLocalDateKey } from '../utils/time.js';
 import { RECAP_AGREEMENT, RECAP_AGREEMENT_VERSION } from './agreement.js';
 import { createDashboardAuth } from './auth.js';
 import { createCachetDirectory } from './cachet.js';
@@ -1501,7 +1501,11 @@ export function createDashboardServer({
         return;
       }
       const needsOwner =
-        route === '/admin' || route === '/j-log' || route === '/users' || route === '/messages' || route === '/opencode';
+        route === '/admin' ||
+        route === '/j-log' ||
+        route === '/users' ||
+        route === '/messages' ||
+        route === '/opencode';
       const needsManager = route === '/huddles' || route === '/channels' || route === '/recaps';
       const allowedOwnerPage = auth_.permissions.isOwner || auth_.permissions.fakeAdmin;
       if ((needsOwner && !allowedOwnerPage) || (needsManager && !auth_.permissions.isManager)) {

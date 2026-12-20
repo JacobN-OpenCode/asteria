@@ -221,7 +221,12 @@ export function drawTargetShortlist(seedText, pool = TARGETS) {
  * first minute and the next one arrives two hours later. A huddle that has not
  * started yet gets the first target, which is what the page shows.
  */
-export function liveTarget({ startedAt = 0, now = Math.floor(Date.now() / 1000), shortlist, rotationSeconds = TARGET_ROTATION_SECONDS }) {
+export function liveTarget({
+  startedAt = 0,
+  now = Math.floor(Date.now() / 1000),
+  shortlist,
+  rotationSeconds = TARGET_ROTATION_SECONDS,
+}) {
   const list = Array.isArray(shortlist) && shortlist.length ? shortlist : TARGETS;
   const elapsed = Math.max(0, Number(now) - Number(startedAt || now));
   const index = Math.floor(elapsed / Math.max(1, rotationSeconds)) % list.length;

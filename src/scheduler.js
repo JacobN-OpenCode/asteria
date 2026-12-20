@@ -136,12 +136,7 @@ export function createScheduler({ store, aiService, client, logger, environment 
       return;
     }
     const hasStatus = Boolean(next.statusText.trim() || next.statusEmoji.trim());
-    const body = [
-      next.statusEmoji.trim(),
-      escapeStatusText(next.statusText.trim()),
-    ]
-      .filter(Boolean)
-      .join(' ');
+    const body = [next.statusEmoji.trim(), escapeStatusText(next.statusText.trim())].filter(Boolean).join(' ');
     const text = hasStatus
       ? `:speech_balloon: <@${ownerId}> updated their status: ${body}`
       : `:speech_balloon: <@${ownerId}> cleared their status.`;

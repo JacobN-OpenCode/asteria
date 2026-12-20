@@ -10,10 +10,10 @@ import {
   evaluateTarget,
   liveTarget,
   resolveTarget,
+  TARGET_ROTATION_SECONDS,
   TARGET_SHORTLIST_MAX,
   TARGET_SHORTLIST_MIN,
   TARGETS,
-  TARGET_ROTATION_SECONDS,
 } from '../src/huddles/targets.js';
 
 let createdPaths = [];
@@ -71,10 +71,7 @@ describe('Huddle targets', () => {
       ['U2', { messages: 7, reactions: 5 }],
       ['U3', { messages: 1, reactions: 0 }],
     ]);
-    const mostMessages = evaluateTarget(
-      { metric: 'messages', direction: 'max', minValue: 1 },
-      metrics,
-    );
+    const mostMessages = evaluateTarget({ metric: 'messages', direction: 'max', minValue: 1 }, metrics);
     assert.deepEqual(mostMessages, { winners: ['U2'], value: 7 });
 
     const mostReactions = evaluateTarget({ metric: 'reactions', direction: 'max', minValue: 1 }, metrics);
@@ -97,8 +94,24 @@ describe('Huddle targets', () => {
       members: [{ user_id: 'U3', first_seen_at: 1000, last_seen_at: 1300, is_in: false }],
       messageStats: {
         byUser: {
-          U1: { messages: 4, characters: 200, reactions: 3, longestMessage: 80, shortestMessage: 10, firstAt: 1010, lastAt: 1500 },
-          U2: { messages: 1, characters: 12, reactions: 0, longestMessage: 12, shortestMessage: 12, firstAt: 1450, lastAt: 1450 },
+          U1: {
+            messages: 4,
+            characters: 200,
+            reactions: 3,
+            longestMessage: 80,
+            shortestMessage: 10,
+            firstAt: 1010,
+            lastAt: 1500,
+          },
+          U2: {
+            messages: 1,
+            characters: 12,
+            reactions: 0,
+            longestMessage: 12,
+            shortestMessage: 12,
+            firstAt: 1450,
+            lastAt: 1450,
+          },
         },
       },
       context: { U1: { huddles24h: 2, channels24h: 1, huddles7d: 4, daysSinceLast: 0, firstEver: false } },
