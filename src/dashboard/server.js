@@ -492,6 +492,7 @@ export function createDashboardServer({
       // Some attendance could not be proven, so the page says so rather than
       // presenting a partial record as if it were complete.
       attendancePartial: attendance.partial || participants.every((participant) => participant.partial),
+      target: huddleStore.getHuddleTarget?.(callId) || null,
       timezone,
     };
   }

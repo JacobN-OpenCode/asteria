@@ -2135,7 +2135,7 @@ describe('huddle tracker integration', () => {
     assert.deepEqual(store.listHuddleChannelIds(), ['Crandom']);
   });
 
-  it('computes leaderboard points across duration, rank, prizes and starter', () => {
+  it('computes leaderboard points across duration, rank, target and starter', () => {
     // Fully closed intervals, so the ranking is earned on complete data and the
     // totals are exactly what the old clean-data calculation produced.
     const attendance = {
@@ -2155,15 +2155,12 @@ describe('huddle tracker integration', () => {
       ],
       attendance,
       participantHistory: ['U1', 'U2', 'U3'],
-      messageStats: {
-        longest: { userId: 'U2' },
-        shortest: { userId: 'U3' },
-      },
+      target: { winners: ['U2'], label: 'Chattiest' },
     });
 
     assert.equal(awards.get('U1').points, 5 + 5 + 5, '5m + rank 1 + starter');
-    assert.equal(awards.get('U2').points, 4 + 3 + 10, '4m + rank 2 + longest message');
-    assert.equal(awards.get('U3').points, 2 + 1 + 10, '2m + rank 3 + shortest message');
+    assert.equal(awards.get('U2').points, 4 + 3 + 15, '4m + rank 2 + huddle target');
+    assert.equal(awards.get('U3').points, 2 + 1, '2m + rank 3');
     assert(
       awards.get('U1').reasons.some((reason) => reason.kind === 'starter' && reason.label === 'started the huddle'),
       'the starter award says what it was',
@@ -2173,7 +2170,7 @@ describe('huddle tracker integration', () => {
       [
         ['minutes', 4],
         ['rank', 3],
-        ['message', 10],
+        ['target', 15],
       ],
       'every reason carries the points it was worth, in the order they were earned',
     );

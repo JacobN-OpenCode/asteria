@@ -2864,6 +2864,67 @@ export async function createStore(databasePath, options = {}) {
       }));
     },
 
+    /** The target a huddle played and who hit it, or null if none was recorded. */
+    getHuddleTarget(callId) {
+      const row = bindAndFetchOne(
+        database,
+        'SELECT target_id, label, blurb, winners, value, fell_back, resolved_at FROM huddle_targets WHERE huddle_id = $huddle_id',
+        { $huddle_id: String(callId || '') },
+      );
+      if (!row) {
+        return null;
+      }
+      let winners = [];
+      try {
+        const parsed = JSON.parse(row.winners || '[]');
+        winners = Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [];
+      } catch {
+        winners = [];
+      }
+      return {
+        targetId: row.target_id || '',
+        label: row.label || '',
+        blurb: row.blurb || '',
+        winners,
+        value: row.value === null || row.value === undefined ? null : Number(row.value),
+        fellBack: Number(row.fell_back) === 1,
+        resolvedAt: row.resolved_at || '',
+      };
+    },
+
+    /** Store (or replace) the target a huddle resolved to when it ended. */
+    saveHuddleTarget(callId, target = {}) {
+      const id = String(callId || '');
+      if (!id) {
+        return;
+      }
+      bindAndRun(
+        database,
+        `
+        INSERT INTO huddle_targets (huddle_id, target_id, label, blurb, winners, value, fell_back, resolved_at)
+        VALUES ($huddle_id, $target_id, $label, $blurb, $winners, $value, $fell_back, CURRENT_TIMESTAMP)
+        ON CONFLICT(huddle_id) DO UPDATE SET
+          target_id = excluded.target_id,
+          label = excluded.label,
+          blurb = excluded.blurb,
+          winners = excluded.winners,
+          value = excluded.value,
+          fell_back = excluded.fell_back,
+          resolved_at = CURRENT_TIMESTAMP
+      `,
+        {
+          $huddle_id: id,
+          $target_id: String(target.targetId || target.id || ''),
+          $label: String(target.label || ''),
+          $blurb: String(target.blurb || ''),
+          $winners: JSON.stringify(Array.isArray(target.winners) ? target.winners : []),
+          $value: target.value === null || target.value === undefined ? null : Number(target.value),
+          $fell_back: target.fellBack ? 1 : 0,
+        },
+      );
+      persist();
+    },
+
     /**
      * Was this person actually in this huddle?
      *
