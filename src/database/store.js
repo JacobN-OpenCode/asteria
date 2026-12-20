@@ -547,6 +547,20 @@ export async function createStore(databasePath, options = {}) {
       PRIMARY KEY (huddle_id, user_id)
     );
 
+    -- The target a huddle played, and who hit it. Stored rather than recomputed
+    -- because the target pool can change: a page opened next year has to show
+    -- what was actually awarded, not what today's pool would pick.
+    CREATE TABLE IF NOT EXISTS huddle_targets (
+      huddle_id TEXT PRIMARY KEY,
+      target_id TEXT NOT NULL DEFAULT '',
+      label TEXT NOT NULL DEFAULT '',
+      blurb TEXT NOT NULL DEFAULT '',
+      winners TEXT NOT NULL DEFAULT '[]',
+      value REAL,
+      fell_back INTEGER NOT NULL DEFAULT 0,
+      resolved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
     CREATE INDEX IF NOT EXISTS idx_huddles_channel_started ON huddles(channel_id, started_at);
     CREATE INDEX IF NOT EXISTS idx_huddles_started ON huddles(started_at);
     CREATE INDEX IF NOT EXISTS idx_huddle_members_call ON huddle_members(call_id);
@@ -2771,6 +2785,57 @@ export async function createStore(databasePath, options = {}) {
           points: Number(rankRow?.points) || 0,
         },
       };
+    },
+
+    /**
+     * What each of these people has been up to, for the huddle's target.
+     *
+     * "Today" and "this week" are counted from the huddle's own start, not from
+     * now, so a target resolved after the fact (a rebuild, or a page opened a
+     * week later) still answers the same question the huddle asked.
+     */
+    huddleActivityContext({ callId = '', channelId = '', startedAt = 0, userIds = [] } = {}) {
+      const ids = [...new Set((userIds || []).filter(Boolean))];
+      const out = {};
+      const at = Number(startedAt) || Math.floor(Date.now() / 1000);
+      const day = at - 24 * 60 * 60;
+      const week = at - 7 * 24 * 60 * 60;
+      for (const userId of ids) {
+        // Somebody with no huddles at all still has a context: their first one
+        // is this one, and that is exactly what the "new face" target wants.
+        out[userId] = { huddles24h: 1, channels24h: channelId ? 1 : 0, huddles7d: 1, daysSinceLast: 0, firstEver: true };
+      }
+      if (!ids.length) {
+        return out;
+      }
+      const placeholders = ids.map((_, index) => `$u${index}`).join(',');
+      const params = Object.fromEntries(ids.map((id, index) => [`$u${index}`, id]));
+      const rows = bindAndFetchAll(
+        database,
+        `
+        SELECT hm.user_id AS user_id,
+          COUNT(DISTINCT CASE WHEN h.started_at >= $day THEN h.call_id END) AS huddles24h,
+          COUNT(DISTINCT CASE WHEN h.started_at >= $day THEN h.channel_id END) AS channels24h,
+          COUNT(DISTINCT CASE WHEN h.started_at >= $week THEN h.call_id END) AS huddles7d,
+          MAX(CASE WHEN h.started_at < $at THEN h.started_at END) AS last_before
+        FROM huddle_members hm
+        JOIN huddles h ON h.call_id = hm.call_id
+        WHERE hm.user_id IN (${placeholders}) AND h.call_id <> $call
+        GROUP BY hm.user_id
+      `,
+        { ...params, $day: day, $week: week, $at: at, $call: String(callId || '') },
+      );
+      for (const row of rows) {
+        const lastBefore = Number(row.last_before) || 0;
+        out[row.user_id] = {
+          huddles24h: (Number(row.huddles24h) || 0) + 1,
+          channels24h: (Number(row.channels24h) || 0) + (channelId ? 1 : 0),
+          huddles7d: (Number(row.huddles7d) || 0) + 1,
+          daysSinceLast: lastBefore ? Math.max(0, Math.floor((at - lastBefore) / (24 * 60 * 60))) : 0,
+          firstEver: lastBefore === 0,
+        };
+      }
+      return out;
     },
 
     /** The per-person points breakdown for one huddle, biggest first. */
